@@ -68,7 +68,9 @@ impl ProofMatch {
             return Err(Error::MalformedVerifyingKey);
         }
         env.storage().instance().set(&Key::Vk, &vk);
-        env.storage().instance().extend_ttl(TTL_LEDGERS - 1, TTL_LEDGERS);
+        env.storage()
+            .instance()
+            .extend_ttl(TTL_LEDGERS - 1, TTL_LEDGERS);
         Ok(())
     }
 
@@ -82,7 +84,8 @@ impl ProofMatch {
     ) -> Result<BytesN<32>, Error> {
         attester.require_auth();
         if !Self::verify(&env, &proof, threshold) {
-            env.events().publish((Symbol::new(&env, "verify"), Symbol::new(&env, "fail")), ());
+            env.events()
+                .publish((Symbol::new(&env, "verify"), Symbol::new(&env, "fail")), ());
             return Err(Error::InvalidProof);
         }
 
@@ -99,10 +102,21 @@ impl ProofMatch {
             return Err(Error::AlreadyStored);
         }
         let stored_at = env.ledger().timestamp();
-        store.set(&key, &Commitment { threshold, asset: asset.clone(), attester: attester.clone(), stored_at });
+        store.set(
+            &key,
+            &Commitment {
+                threshold,
+                asset: asset.clone(),
+                attester: attester.clone(),
+                stored_at,
+            },
+        );
         // threshold must be extend_to - 1, not 0, or a fresh entry never extends.
         store.extend_ttl(&key, TTL_LEDGERS - 1, TTL_LEDGERS);
-        env.events().publish((Symbol::new(&env, "store"), id.clone()), (threshold, asset, attester, stored_at));
+        env.events().publish(
+            (Symbol::new(&env, "store"), id.clone()),
+            (threshold, asset, attester, stored_at),
+        );
         Ok(id)
     }
 
@@ -142,6 +156,6 @@ impl ProofMatch {
 }
 
 #[cfg(test)]
-mod test;
-#[cfg(test)]
 mod fixtures;
+#[cfg(test)]
+mod test;
