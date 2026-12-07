@@ -1,7 +1,7 @@
 extern crate std;
 use super::*;
 use crate::fixtures as fx;
-use soroban_sdk::{testutils::Address as _, Env};
+use soroban_sdk::{crypto::bls12_381::Fr, testutils::Address as _, Env, U256};
 
 fn hex<const N: usize>(s: &str) -> [u8; N] {
     let mut out = [0u8; N];
@@ -89,4 +89,23 @@ fn duplicate_is_rejected_and_unknown_is_none() {
     let zero = BytesN::from_array(&env, &[0; 32]);
     assert_eq!(c.get(&zero), None);
     assert!(!c.extend(&zero));
+}
+
+#[test]
+fn rerandomized_proof_is_accepted_under_a_new_id() {
+    // Known Groth16 property, pinned so the design note in the README stays true:
+    // (A·r⁻¹, B·r, C) satisfies the same pairing equation, so anyone holding a proof can mint
+    // a byte-different valid copy. `AlreadyStored` therefore only blocks exact byte replays.
+    let (env, c, who) = setup();
+    let bls = env.crypto().bls12_381();
+    let r = Fr::from_u256(U256::from_u32(&env, 7));
+    let p = proof(&env);
+    let p2 = Proof {
+        a: bls.g1_mul(&p.a, &bls.fr_inv(&r)),
+        b: bls.g2_mul(&p.b, &r),
+        c: p.c.clone(),
+    };
+    let id1 = c.verify_and_store(&who, &p, &fx::THRESHOLD, &xlm(&env));
+    let id2 = c.verify_and_store(&who, &p2, &fx::THRESHOLD, &xlm(&env));
+    assert_ne!(id1, id2);
 }
