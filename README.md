@@ -22,7 +22,7 @@ It is one contract rather than a separate verifier and registry on purpose. A st
 ## Build, test, deploy
 
 ```
-cargo test              # 4 tests against a real proof in src/fixtures.rs
+cargo test              # 5 tests against a real proof in src/fixtures.rs
 stellar contract build  # stellar-cli 27.x (soroban-sdk pinned to 27)
 stellar contract deploy --wasm target/wasm32v1-none/release/proofmatch.wasm \
   --source <funded-testnet-key> --network testnet -- --vk-file-path vk_arg.json
@@ -34,7 +34,8 @@ stellar contract deploy --wasm target/wasm32v1-none/release/proofmatch.wasm \
 
 ## Limits
 
-The contract proves a balance ≥ threshold was fed in by the `attester`. It cannot see where that balance came from.
+- The contract proves that a balance ≥ threshold was fed in by the `attester`. It cannot see where that balance came from.
+- **Groth16 proofs are malleable.** Anyone holding a proof can re-randomize it (`A·r⁻¹, B·r, C`) into different bytes that still verify. So `id = sha256(proof)` and `AlreadyStored` only block exact byte replays, not re-submission of the same statement. `rerandomized_proof_is_accepted_under_a_new_id` pins this behaviour, and the fix is tracked in an issue. The impact today is limited: a copy is stored under the submitter's own `attester` address, and the attester is already a trusted party.
 
 ## Stellar features used
 
