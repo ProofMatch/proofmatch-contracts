@@ -8,7 +8,7 @@ Developers who need an on-chain check that a Groth16 proof of "balance ≥ X" wa
 
 Status: demo on Stellar testnet. Not audited; see the trust assumptions below.
 
-Part of the ProofMatch trio: [proofmatch-circuits](https://github.com/silky50882748y/proofmatch-circuits) → [proofmatch-contracts](https://github.com/silky50882748y/proofmatch-contracts) → [proofmatch-app](https://github.com/silky50882748y/proofmatch-app).
+Part of the ProofMatch trio: [proofmatch-circuits](https://github.com/ProofMatch/proofmatch-circuits) → [proofmatch-contracts](https://github.com/ProofMatch/proofmatch-contracts) → [proofmatch-app](https://github.com/ProofMatch/proofmatch-app).
 
 ## What it does
 
