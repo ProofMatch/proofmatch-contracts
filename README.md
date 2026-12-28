@@ -12,30 +12,35 @@ Part of the ProofMatch trio: [proofmatch-circuits](https://github.com/ProofMatch
 
 ## What it does
 
-- `__constructor(vk)`: the verifying key is fixed at deploy (from `proofmatch-circuits` → `npm run export`).
-- `verify_and_store(attester, proof, threshold, asset) -> id`: requires the attester's auth. It builds the public signals `[1, threshold]` itself, runs the pairing check, and only on success stores `{threshold, asset, attester, stored_at}` under `id = sha256(proof)`, bumped to the network's maximum lifetime (TTL).
+- `__constructor(vk, attester)`: the verifying key (from `proofmatch-circuits` → `npm run export`) and the one address that may submit proofs are fixed at deploy. `attester()` reads it back.
+- `verify_and_store(proof, threshold, asset, note) -> id`: requires the pinned attester's auth. It builds the public signals `[1, threshold]` itself, runs the pairing check, and only on success stores `{threshold, asset, attester, note, stored_at}` under `id = sha256(proof)`, bumped to the network's maximum lifetime (TTL).
 - `get(id)`, plus a permissionless `extend(id)` to renew an entry's TTL.
-- Events: `("verify","fail")` and `("store", id) -> (threshold, asset, attester, stored_at)`.
+- `note` is public text, up to 256 bytes, saying who the proof is for.
+- Storing or extending an entry also renews the contract's own TTL.
+- Event: `("store", id) -> {threshold, asset, stored_at}`. A rejected proof emits nothing, because the transaction reverts.
 
 It is one contract rather than a separate verifier and registry on purpose. A standalone registry would let anyone anchor a commitment that was never verified, and a verifier that takes the key as an argument would accept a forged key.
 
 ## Build, test, deploy
 
 ```
-cargo test              # 5 tests against a real proof in src/fixtures.rs
+cargo test              # 8 tests against a real proof in src/fixtures.rs
 stellar contract build  # stellar-cli 27.x (soroban-sdk pinned to 27)
 stellar contract deploy --wasm target/wasm32v1-none/release/proofmatch.wasm \
-  --source <funded-testnet-key> --network testnet -- --vk-file-path vk_arg.json
+  --source <funded-testnet-key> --network testnet -- \
+  --vk-file-path vk_arg.json --attester <attester G... address>
 ```
 
 ## Testnet
 
-`CBZYYGO2HUJJZSMQSXJLQ7N7S5NIQ34K7RSW3NXIG44KJWNLTX6JMUUB`
+`CC6LD7LXLHSIAXEBFBLDGGIYBSDYHST4I5QRRDSVDUYNB2P5GNBBTYMH` (attester `GBJNIJ35LRKQKNKWT5EX6H5PAKPE2YB7SXISSKWW77IQ7IVS3MQRRYSQ`)
+
+Earlier version, kept so old share links open: `CBZYYGO2HUJJZSMQSXJLQ7N7S5NIQ34K7RSW3NXIG44KJWNLTX6JMUUB`. It accepts any attester, so check the `attester` field when reading it.
 
 ## Limits
 
 - The contract proves that a balance ≥ threshold was fed in by the `attester`. It cannot see where that balance came from.
-- **Groth16 proofs are malleable.** Anyone holding a proof can re-randomize it (`A·r⁻¹, B·r, C`) into different bytes that still verify. So `id = sha256(proof)` and `AlreadyStored` only block exact byte replays, not re-submission of the same statement. `rerandomized_proof_is_accepted_under_a_new_id` pins this behaviour, and the fix is tracked in an issue. The impact today is limited: a copy is stored under the submitter's own `attester` address, and the attester is already a trusted party.
+- **Groth16 proofs are malleable.** Anyone holding a proof can re-randomize it (`A·r⁻¹, B·r, C`) into different bytes that still verify. So `id = sha256(proof)` and `AlreadyStored` only block exact byte replays, not re-submission of the same statement. `rerandomized_proof_is_accepted_under_a_new_id` pins this behaviour, and the fix is tracked in an issue. The impact is limited: only the pinned attester can store, and it is already a trusted party.
 
 ## Stellar features used
 
