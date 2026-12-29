@@ -3,10 +3,10 @@ use super::*;
 use soroban_sdk::{
     testutils::{
         storage::{Instance as _, Persistent as _},
-        Address as _, Ledger as _, MockAuth, MockAuthInvoke,
+        Address as _, Events as _, Ledger as _, MockAuth, MockAuthInvoke,
     },
     token::StellarAssetClient,
-    Env, IntoVal,
+    Env, Event as _, IntoVal,
 };
 
 const AMOUNT: i128 = 500_0000000;
@@ -307,4 +307,43 @@ fn deals_and_the_contract_outlive_the_longest_period() {
         assert!(w.env.storage().persistent().get_ttl(&key) > longest);
         assert!(w.env.storage().instance().get_ttl() > longest);
     });
+}
+
+#[test]
+fn every_change_is_announced_with_its_new_status() {
+    let w = world();
+    let announced = |t: &Terms, status| {
+        let id: BytesN<32> = w.env.crypto().sha256(&t.clone().to_xdr(&w.env)).into();
+        let event = Changed { id, status }.to_xdr(&w.env, &w.c.address);
+        assert_eq!(
+            w.env.events().all().filter_by_contract(&w.c.address),
+            std::vec![event]
+        );
+    };
+    let t = w.terms();
+    w.c.lock(&w.client, &t);
+    announced(&t, Status::Locked);
+    w.c.object(&t);
+    announced(&t, Status::Objected);
+    w.c.release(&t);
+    announced(&t, Status::Paid);
+    let mut other = w.terms();
+    other.salt = BytesN::from_array(&w.env, &[8; 8]);
+    w.c.lock(&w.client, &other);
+    w.c.give_back(&other);
+    announced(&other, Status::Returned);
+}
+
+#[test]
+fn using_the_contract_keeps_it_alive() {
+    let w = world();
+    let ttl = || {
+        w.env
+            .as_contract(&w.c.address, || w.env.storage().instance().get_ttl())
+    };
+    let fresh = ttl();
+    w.env.ledger().with_mut(|l| l.sequence_number += 1000);
+    assert_eq!(ttl(), fresh - 1000);
+    w.locked();
+    assert_eq!(ttl(), fresh);
 }
