@@ -1,6 +1,6 @@
 # Contributing to proofmatch-contracts
 
-Part of ProofMatch: [proofmatch-circuits](https://github.com/ProofMatch/proofmatch-circuits) → [proofmatch-contracts](https://github.com/ProofMatch/proofmatch-contracts) → [proofmatch-app](https://github.com/ProofMatch/proofmatch-app). File an issue in the repo whose code has to change. If a change spans repos, open one issue per repo and link them.
+Part of ProofMatch: [proofmatch-contracts](https://github.com/ProofMatch/proofmatch-contracts) → [proofmatch-app](https://github.com/ProofMatch/proofmatch-app). File an issue in the repo whose code has to change. If a change spans repos, open one issue per repo and link them.
 
 ## Claiming an issue
 
@@ -21,7 +21,7 @@ cargo test
 cargo build --release --target wasm32v1-none
 ```
 
-- Add or update a test for any behaviour change. Proof, verification or money paths need a failing-case test, not just a happy-path one.
+- Add or update a test for any behaviour change. Money paths need a failing-case test, not just a happy-path one.
 - Never commit keys, seeds, `.env` files or Stellar secret keys (`S...`).
 
 ## Reporting security problems
