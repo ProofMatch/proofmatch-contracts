@@ -82,15 +82,28 @@ impl World {
     }
     /// From here on only `who` signs, and only for `f(terms)`.
     fn only(&self, who: &Address, f: &'static str, terms: &Terms) {
+        let args = match f {
+            "approve" | "object" => {
+                (terms.clone(), self.c.get(terms).unwrap().done + 1).into_val(&self.env)
+            }
+            _ => (terms.clone(),).into_val(&self.env),
+        };
         self.env.mock_auths(&[MockAuth {
             address: who,
             invoke: &MockAuthInvoke {
                 contract: &self.c.address,
                 fn_name: f,
-                args: (terms.clone(),).into_val(&self.env),
+                args,
                 sub_invokes: &[],
             },
         }]);
+    }
+    /// Approves or objects to the step now in review.
+    fn approve(&self, t: &Terms) -> Job {
+        self.c.approve(t, &(self.c.get(t).unwrap().done + 1))
+    }
+    fn object(&self, t: &Terms) -> Job {
+        self.c.object(t, &(self.c.get(t).unwrap().done + 1))
     }
     fn all(&self) {
         self.env.mock_all_auths();
@@ -113,7 +126,7 @@ fn one_yes_carries_a_happy_job_to_the_end() {
         assert_eq!((j.stage, j.flow), (Stage::Review, Flow::Going));
         assert_eq!(j.funded, (n + 1).min(STEPS));
         w.only(&w.client, "approve", &t);
-        let j = w.c.approve(&t);
+        let j = w.approve(&t);
         assert_eq!((j.done, j.stage, j.by), (n, Stage::Working, 0));
     }
     assert_eq!((w.money(), w.allowed()), ((ALL - 10, 0, 10), 0));
@@ -121,8 +134,8 @@ fn one_yes_carries_a_happy_job_to_the_end() {
     w.all();
     for r in [
         w.c.try_deliver(&t),
-        w.c.try_approve(&t),
-        w.c.try_object(&t),
+        w.c.try_approve(&t, &(w.c.get(&t).unwrap().done + 1)),
+        w.c.try_object(&t, &(w.c.get(&t).unwrap().done + 1)),
         w.c.try_stop(&t),
         w.c.try_resume(&t),
         w.c.try_give_back(&t),
@@ -199,14 +212,58 @@ fn silence_pays_for_finished_work_but_never_buys_more() {
 }
 
 #[test]
-fn approving_after_a_silence_carries_on() {
+fn approving_after_a_silence_pays_and_draws_nothing() {
     let w = world();
     let t = w.started();
     w.c.deliver(&t);
     w.wait(PERIOD);
     w.c.deliver(&t);
-    let j = w.c.approve(&t);
-    assert_eq!((j.done, j.funded, j.flow), (2, 3, Flow::Going));
+    let before = w.token.balance(&w.client);
+    let j = w.approve(&t);
+    assert_eq!((j.done, j.funded, j.flow), (2, 2, Flow::Paused));
+    assert_eq!(w.token.balance(&w.client), before);
+    assert_eq!(w.c.resume(&t).funded, 3);
+}
+
+#[test]
+fn a_signature_for_one_step_never_lands_on_the_next() {
+    let w = world();
+    let t = w.started();
+    w.c.deliver(&t);
+    w.wait(PERIOD);
+    w.c.deliver(&t); // silence paid step 1; step 2 is in review now
+    assert_eq!(w.c.try_approve(&t, &1), Err(Ok(Error::NotInReview)));
+    assert_eq!(w.c.try_object(&t, &1), Err(Ok(Error::NotInReview)));
+    assert_eq!(w.c.try_approve(&t, &3), Err(Ok(Error::NotInReview)));
+    assert_eq!(w.c.approve(&t, &2).done, 2);
+}
+
+#[test]
+fn stopping_and_objecting_sign_for_nothing_but_themselves() {
+    // So no other job of the same client can get in the way.
+    let w = world();
+    let t = w.started();
+    w.c.deliver(&t);
+    w.only(&w.client, "object", &t);
+    w.object(&t);
+    w.all();
+    let u = Terms {
+        salt: BytesN::from_array(&w.env, &[8; 8]),
+        ..w.terms()
+    };
+    w.c.start(&w.client, &u);
+    w.only(&w.client, "stop", &u);
+    w.c.stop(&u);
+}
+
+#[test]
+fn resuming_during_a_review_funds_the_step_after_it() {
+    let w = world();
+    let t = w.started();
+    w.c.stop(&t);
+    w.c.deliver(&t);
+    let j = w.c.resume(&t);
+    assert_eq!((j.funded, j.stage, j.flow), (2, Stage::Review, Flow::Going));
 }
 
 #[test]
@@ -215,10 +272,12 @@ fn an_objection_stops_the_job_and_splits_the_step_if_nobody_gives_way() {
     let t = w.started();
     w.c.deliver(&t);
     w.wait(PERIOD - 1);
-    let j = w.c.object(&t);
+    let j = w.object(&t);
     assert_eq!((j.stage, j.flow), (Stage::Disputed, Flow::Stopped));
-    assert_eq!(w.allowed(), 0);
-    assert_eq!(w.c.try_object(&t), Err(Ok(Error::NotInReview)));
+    assert_eq!(
+        w.c.try_object(&t, &(w.c.get(&t).unwrap().done + 1)),
+        Err(Ok(Error::NotInReview))
+    );
     assert_eq!(w.c.try_deliver(&t), Err(Ok(Error::InReview)));
     assert_eq!(w.c.try_resume(&t), Err(Ok(Error::InReview)));
     w.wait(PERIOD - 1);
@@ -240,11 +299,20 @@ fn an_objection_stops_the_job_and_splits_the_step_if_nobody_gives_way() {
 fn it_is_too_late_to_object_once_the_deadline_passed() {
     let w = world();
     let t = w.started();
-    assert_eq!(w.c.try_object(&t), Err(Ok(Error::NotInReview)));
-    assert_eq!(w.c.try_approve(&t), Err(Ok(Error::NotInReview)));
+    assert_eq!(
+        w.c.try_object(&t, &(w.c.get(&t).unwrap().done + 1)),
+        Err(Ok(Error::NotInReview))
+    );
+    assert_eq!(
+        w.c.try_approve(&t, &(w.c.get(&t).unwrap().done + 1)),
+        Err(Ok(Error::NotInReview))
+    );
     w.c.deliver(&t);
     w.wait(PERIOD);
-    assert_eq!(w.c.try_object(&t), Err(Ok(Error::TooLate)));
+    assert_eq!(
+        w.c.try_object(&t, &(w.c.get(&t).unwrap().done + 1)),
+        Err(Ok(Error::TooLate))
+    );
 }
 
 #[test]
@@ -252,13 +320,12 @@ fn a_settled_objection_can_be_paid_and_the_job_resumed() {
     let w = world();
     let t = w.started();
     w.c.deliver(&t);
-    w.c.object(&t);
-    let j = w.c.approve(&t);
+    w.object(&t);
+    let j = w.approve(&t);
     assert_eq!((j.done, j.flow), (1, Flow::Stopped)); // paying is not a yes to more
     assert!(j.by > 0);
     let j = w.c.resume(&t);
     assert_eq!((j.funded, j.flow, j.by), (2, Flow::Going, 0));
-    assert_eq!(w.allowed(), 3);
     assert_eq!(w.c.try_resume(&t), Err(Ok(Error::AlreadyGoing)));
 }
 
@@ -267,7 +334,6 @@ fn after_a_stop_the_worker_can_hand_over_until_the_deadline() {
     let w = world();
     let t = w.started();
     w.c.stop(&t);
-    assert_eq!(w.allowed(), 0);
     assert_eq!(w.c.try_stop(&t), Err(Ok(Error::AlreadyStopped)));
     w.wait(PERIOD - 1);
     let j = w.c.deliver(&t);
@@ -292,7 +358,7 @@ fn stopping_during_a_review_does_not_touch_the_step_handed_over() {
     let by = w.c.deliver(&t).by;
     let j = w.c.stop(&t);
     assert_eq!((j.stage, j.by), (Stage::Review, by));
-    let j = w.c.approve(&t);
+    let j = w.approve(&t);
     assert_eq!((j.done, j.funded, j.flow), (1, 2, Flow::Stopped));
     assert_eq!(j.by, w.env.ledger().timestamp() + PERIOD);
 }
@@ -308,9 +374,11 @@ fn a_client_who_cannot_pay_pauses_the_job_and_breaks_nothing() {
         (j.funded, j.stage, j.flow),
         (1, Stage::Review, Flow::Paused)
     );
-    let j = w.c.approve(&t);
+    let j = w.approve(&t);
     assert_eq!((j.done, j.funded, j.flow), (1, 1, Flow::Paused));
     assert_eq!(w.c.try_deliver(&t), Err(Ok(Error::NotFunded)));
+    assert!(w.c.try_resume(&t).is_err()); // and says so, instead of quietly staying paused
+    assert_eq!(w.c.get(&t).unwrap(), j);
     w.admin.mint(&w.client, &(10 * STEP));
     let j = w.c.resume(&t);
     assert_eq!((j.funded, j.flow), (2, Flow::Going));
@@ -322,8 +390,9 @@ fn taking_the_permission_away_elsewhere_only_pauses() {
     let t = w.started();
     w.token.approve(&w.client, &w.c.address, &0, &1_000_001);
     assert_eq!(w.c.deliver(&t).flow, Flow::Paused);
-    let j = w.c.approve(&t);
-    assert_eq!((j.funded, j.flow), (2, Flow::Going)); // the signature renews it
+    w.approve(&t);
+    let j = w.c.resume(&t); // the signature renews it
+    assert_eq!((j.funded, j.flow, w.allowed()), (2, Flow::Going, 3));
 }
 
 #[test]
@@ -336,11 +405,14 @@ fn two_jobs_of_one_client_do_not_eat_each_others_permission() {
     };
     w.c.start(&w.client, &b);
     assert_eq!(w.allowed(), 8);
+    for _ in 0..3 {
+        w.c.stop(&a);
+        w.c.resume(&a);
+    }
     w.c.stop(&a);
-    assert_eq!(w.allowed(), 4);
     for _ in 0..STEPS {
         assert_eq!(w.c.deliver(&b).flow, Flow::Going);
-        w.c.approve(&b);
+        w.approve(&b);
     }
     assert_eq!(w.c.get(&b).unwrap().earned, 5 * STEP);
 }
@@ -352,7 +424,7 @@ fn the_worker_can_give_everything_back_and_leave() {
         let t = w.started();
         w.c.deliver(&t);
         if objected {
-            w.c.object(&t);
+            w.object(&t);
         }
         w.only(&w.worker, "give_back", &t);
         assert_eq!(w.c.give_back(&t).flow, Flow::Over);
@@ -377,9 +449,15 @@ fn each_side_can_only_press_its_own_buttons() {
     w.c.deliver(&t);
     for who in [&w.worker, &eve] {
         w.only(who, "approve", &t);
-        assert!(w.c.try_approve(&t).is_err());
+        assert!(w
+            .c
+            .try_approve(&t, &(w.c.get(&t).unwrap().done + 1))
+            .is_err());
         w.only(who, "object", &t);
-        assert!(w.c.try_object(&t).is_err());
+        assert!(w
+            .c
+            .try_object(&t, &(w.c.get(&t).unwrap().done + 1))
+            .is_err());
         w.only(who, "stop", &t);
         assert!(w.c.try_stop(&t).is_err());
     }
@@ -403,7 +481,7 @@ fn a_wallet_that_cannot_be_paid_does_not_block_the_other_side() {
     let w = world();
     let t = w.started();
     w.c.deliver(&t);
-    w.c.object(&t);
+    w.object(&t);
     w.wait(PERIOD);
     // Stands in for a closed account or a missing trustline.
     let set = |on: bool| w.admin.set_authorized(&w.client, &on);
@@ -430,7 +508,7 @@ fn an_odd_amount_splits_without_losing_a_unit() {
     };
     w.c.start(&w.client, &t);
     w.c.deliver(&t);
-    w.c.object(&t);
+    w.object(&t);
     w.wait(PERIOD);
     w.c.settle(&t);
     assert_eq!(w.token.balance(&w.worker), 4);
@@ -574,8 +652,8 @@ fn promises_hold(mut seed: u64) {
             let before = w.c.get(&t).unwrap();
             match roll(9) {
                 0 | 1 => drop(w.c.try_deliver(&t)),
-                2 | 3 => drop(w.c.try_approve(&t)),
-                4 => drop(w.c.try_object(&t)),
+                2 | 3 => drop(w.c.try_approve(&t, &(w.c.get(&t).unwrap().done + 1))),
+                4 => drop(w.c.try_object(&t, &(w.c.get(&t).unwrap().done + 1))),
                 5 => drop(w.c.try_stop(&t)),
                 6 => drop(w.c.try_resume(&t)),
                 7 => drop(w.c.try_settle(&t)),
@@ -583,6 +661,11 @@ fn promises_hold(mut seed: u64) {
             }
             let j = w.c.get(&t).unwrap();
             let held = j.funded - j.done;
+            // The page tells the worker the next step is funded exactly when it is.
+            if j.flow == Flow::Going && j.done < t.steps {
+                let due = if j.stage == Stage::Review { 2 } else { 1 };
+                assert!(held == due || j.funded == t.steps);
+            }
             assert!(held <= 2 && j.funded <= t.steps && j.done >= before.done);
             // The contract holds exactly the funded steps, and no money appears or disappears.
             assert_eq!(w.token.balance(&w.c.address), held as i128 * STEP);

@@ -7,7 +7,7 @@
 //!   - the client approves the step, or says nothing until the deadline, and the worker is paid
 //!   - silence pays for finished work, but never buys more: after it, nothing is drawn until the client returns
 //!   - the client can object to a step; if the two don't settle it by the deadline, it is split in half
-//!   - the client can stop any time; the worker then has one period to hand over the step already funded
+//!   - the client can stop any time (nothing more is drawn, whatever the token still allows); the worker then has one period to hand over the step already funded
 //!
 //! At most two steps are ever in here per job. Every state has a way out that needs only one of the two sides.
 //! There is no admin, no fee, no upgrade and no judge: nobody else can move the money, including us.
@@ -193,29 +193,25 @@ impl ProofMatch {
         Ok(job)
     }
 
-    /// The client is happy with the step handed over, or ends its own objection: the worker is paid now.
-    pub fn approve(env: Env, terms: Terms) -> Result<Job, Error> {
+    /// The client is happy with this step, or ends its own objection: the worker is paid now. Only pays, never draws.
+    /// The step is named (from 1) so that a signature given for one step can't land on the next.
+    pub fn approve(env: Env, terms: Terms, step: u32) -> Result<Job, Error> {
         let mut job = Self::open(&env, &terms)?;
         job.client.require_auth();
-        if job.stage == Stage::Working {
+        if job.stage == Stage::Working || step != job.done + 1 {
             return Err(Error::NotInReview);
         }
         Self::pay(&env, &terms, &mut job, terms.amount, 0);
-        if job.flow == Flow::Paused {
-            Self::go(&env, &terms, &mut job); // back from silence
-        } else if job.flow == Flow::Going && job.funded == job.done {
-            Self::draw(&env, &terms, &mut job);
-        }
         Self::save(&env, &terms, &job);
         Ok(job)
     }
 
     /// The client is not happy with the step. Nothing more is funded, and if the two don't settle it, it is split.
-    pub fn object(env: Env, terms: Terms) -> Result<Job, Error> {
+    pub fn object(env: Env, terms: Terms, step: u32) -> Result<Job, Error> {
         let mut job = Self::open(&env, &terms)?;
         job.client.require_auth();
         let now = env.ledger().timestamp();
-        if job.stage != Stage::Review {
+        if job.stage != Stage::Review || step != job.done + 1 {
             return Err(Error::NotInReview);
         }
         if now >= job.by {
@@ -223,7 +219,7 @@ impl ProofMatch {
         }
         job.stage = Stage::Disputed;
         job.by = now + terms.period;
-        Self::halt(&env, &terms, &mut job);
+        job.flow = Flow::Stopped;
         Self::save(&env, &terms, &job);
         Ok(job)
     }
@@ -235,7 +231,7 @@ impl ProofMatch {
         if job.flow == Flow::Stopped {
             return Err(Error::AlreadyStopped);
         }
-        Self::halt(&env, &terms, &mut job);
+        job.flow = Flow::Stopped;
         if job.stage == Stage::Working && job.funded > job.done {
             job.by = env.ledger().timestamp() + terms.period;
         }
@@ -243,7 +239,7 @@ impl ProofMatch {
         Ok(job)
     }
 
-    /// The client wants to carry on after a stop or a pause.
+    /// The client wants to carry on after a stop or a pause. Funds what a going job would have here, or fails and says why.
     pub fn resume(env: Env, terms: Terms) -> Result<Job, Error> {
         let mut job = Self::load(&env, &terms)?;
         job.client.require_auth();
@@ -259,7 +255,18 @@ impl ProofMatch {
         if job.stage == Stage::Working {
             job.by = 0;
         }
-        Self::go(&env, &terms, &mut job);
+        job.flow = Flow::Going;
+        let (token, here) = (Self::client(&env), env.current_contract_address());
+        // Only if the permission from `start` has run out or was taken away elsewhere.
+        let rest = Self::rest(&terms, &job);
+        if token.allowance(&job.client, &here) < rest {
+            Self::allow(&env, &job.client, rest);
+        }
+        let due = if job.stage == Stage::Review { 2 } else { 1 };
+        if job.funded - job.done < due && job.funded < terms.steps {
+            token.transfer_from(&here, &job.client, &here, &terms.amount);
+            job.funded += 1;
+        }
         Self::save(&env, &terms, &job);
         Ok(job)
     }
@@ -362,33 +369,6 @@ impl ProofMatch {
             job.funded += 1;
         } else {
             job.flow = Flow::Paused;
-        }
-    }
-
-    /// With the client's signature: later steps may fund themselves again, starting now if nothing is in here.
-    fn go(env: &Env, terms: &Terms, job: &mut Job) {
-        job.flow = Flow::Going;
-        let rest = Self::rest(terms, job);
-        if rest > 0
-            && Self::client(env).allowance(&job.client, &env.current_contract_address()) < rest
-        {
-            Self::allow(env, &job.client, rest);
-        }
-        if job.funded == job.done {
-            Self::draw(env, terms, job);
-        }
-    }
-
-    /// With the client's signature: no more steps, and give up the right to draw them.
-    fn halt(env: &Env, terms: &Terms, job: &mut Job) {
-        if job.flow == Flow::Stopped {
-            return;
-        }
-        job.flow = Flow::Stopped;
-        let (rest, here) = (Self::rest(terms, job), env.current_contract_address());
-        let allowed = Self::client(env).allowance(&job.client, &here);
-        if rest > 0 && allowed > 0 {
-            Self::allow(env, &job.client, (allowed - rest).max(0));
         }
     }
 
