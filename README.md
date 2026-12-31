@@ -41,7 +41,9 @@ stellar contract deploy --wasm target/wasm32v1-none/release/proofmatch.wasm --so
 
 ## Testnet
 
-`@@CONTRACT@@` (native test XLM)
+`CCMZATUG7WYEAIPYDRL4LH7CSQ34ZVA2MPSZA74TFIYNXSN3IZ6XXS4I` (native test XLM)
+
+One real run: [the client's one yes](https://stellar.expert/explorer/testnet/tx/8804afaa5c2e49539ac8dbbd55a011c1da1830b820469f15901f4f186331b48e), [step 1 handed over and step 2 funded, signed by the worker only](https://stellar.expert/explorer/testnet/tx/523c17f8986e0dd89dd3b985aac508b7cc356bb7d7a2cbdcd05a9ed7ce1b5746), [step 1 approved](https://stellar.expert/explorer/testnet/tx/eb6eea93ddc209a7c75eeb9e1a6f20146b1ab2df2111a746745865146b41ab7b), [silence paid a step and bought nothing more](https://stellar.expert/explorer/testnet/tx/eba05cbde6e37fb30bdd3d9fcb46ddd2bd69d75693ad3fccd51da815347ed99b), [an unsettled objection split in half](https://stellar.expert/explorer/testnet/tx/a00b957ebfebedaf1361b985538517037cf2c4e190ea6201954dc946f9f4adfd).
 
 Earlier versions (balance proofs, then single locked payments) are in this repository's history.
 
